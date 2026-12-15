@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>College Bowl</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #121212;
+      color: #fff;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      user-select: none;
+    }
+    h1 { color: #f9c74f; text-shadow: 2px 2px #d62828; margin-bottom: 6px; letter-spacing: 2px; }
+    #hud {
+      width: 100%;
+      max-width: 800px;
+      background: #003049;
+      border: 3px solid #fff;
+      border-bottom: none;
+      padding: 8px 16px;
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+    }
+    canvas {
+      width: 100%;
+      max-width: 800px;
+      height: auto;
+      background: #2b9348;
+      border: 3px solid #fff;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    #help { margin-top: 10px; color: #ccc; font-size: 0.9rem; text-align: center; padding: 0 10px; }
+  </style>
+</head>
+<body>
+  <h1>COLLEGE BOWL</h1>
+  <div id="hud">
+    <span id="score">PTS: 0</span>
+    <span id="down">1ST & 10</span>
+    <span id="spot">BALL ON: 20</span>
+  </div>
+  <canvas id="c" width="800" height="400"></canvas>
+  <div id="help"><strong>PASS:</strong> Drag back & release | <strong>JUKE:</strong> W / S or Up / Down arrows (or drag up/down)</div>
+
+<script>
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+const YARD = 8, EZ_L = 80, EZ_R = 720;
+
+let state = 'PASS', msg = '', msgTimer = 0, nextFn = null;
+let pts = 0, down = 1, los = 20, firstDown = 30;
+let qb = {}, wrs = [], defs = [], ball = { x: 0, y: 0, vx: 0, vy: 0, runner: null };
+let drag = false, start = { x: 0, y: 0 }, cur = { x: 0, y: 0 };
+const keys = {};
+
+window.onkeydown = e => keys[e.key.toLowerCase()] = true;
+window.onkeyup = e => keys[e.key.toLowerCase()] = false;
+
+function getPos(e) {
+  const r = c.getBoundingClientRect();
+  const t = e.touches ? e.touches[0] : e;
+  return { x: (t.clientX - r.left) * (800 / r.width), y: (t.clientY - r.top) * (400 / r.height) };
+}
+
+c.onpointerdown = e => {
+  drag = true;
+  start = cur = getPos(e);
+};
+window.onpointermove = e => {
+  if (!drag) return;
+  cur = getPos(e);
+  if (state === 'RUN' && ball.runner) {
+    ball.runner.y += (cur.y - start.y) * 0.15;
+    start.y = cur.y;
+  }
+};
+window.onpointerup = () => {
+  if (!drag) return;
+  drag = false;
+  if (state !== 'PASS') return;
+  const dx = start.x - cur.x, dy = start.y - cur.y;
+  const pwr = Math.min(Math.hypot(dx, dy), 180);
+  if (pwr > 15) {
+    const a = Math.atan2(dy, dx), spd = (pwr / 180) * 11 + 4;
+    ball = { x: qb.x + 8, y: qb.y + 8, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, runner: null };
+    state = 'AIR';
+  }
+};
+
+function banner(text, fn) {
+  state = 'MSG'; msg = text; msgTimer = 85; nextFn = fn;
+}
+
+function resetDrive(td) {
+  if (td) pts += 7;
+  down = 1; los = 20; firstDown = 30;
+  setup();
+}
+
+function setup() {
+  state = 'PASS'; drag = false; ball.runner = null;
+  const x = EZ_L + los * YARD;
+  qb = { x: x - 24, y: 192, w: 16, h: 16 };
+  wrs = [
+    { x, y: 80, w: 16, h: 16, spd: 2.3, cut: true },
+    { x, y: 304, w: 16, h: 16, spd: 2.5, cut: false }
+  ];
+  defs = [
+    { x: x + 45, y: 85, w: 16, h: 16, spd: 1.75 },
+    { x: x + 45, y: 300, w: 16, h: 16, spd: 1.85 },
+    { x: x + 115, y: 155, w: 16, h: 16, spd: 1.65 },
+    { x: x + 115, y: 235, w: 16, h: 16, spd: 1.65 }
+  ];
+  document.getElementById('score').textContent = `PTS: ${pts}`;
+  const toGo = Math.max(1, Math.round(firstDown - los));
+  const suf = ['ST','ND','RD','TH'][down - 1];
+  document.getElementById('down').textContent = `${down}${suf} & ${firstDown >= 80 ? 'GOAL' : toGo}`;
+  document.getElementById('spot').textContent = `BALL ON: ${Math.round(los)}`;
+}
+
+function hit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function resolveYard(yd) {
+  yd = Math.max(1, Math.min(80, yd));
+  if (yd >= 80) return banner('TOUCHDOWN! +7', () => resetDrive(true));
+  los = yd;
+  if (los >= firstDown) {
+    down = 1; firstDown = Math.min(80, los + 10);
+    banner('FIRST DOWN!', setup);
+  } else if (++down > 4) {
+    banner('TURNOVER ON DOWNS', () => resetDrive(false));
+  } else {
+    banner('TACKLED!', setup);
+  }
+}
+
+function update() {
+  if (state === 'MSG') {
+    if (--msgTimer <= 0 && nextFn) nextFn();
+    return;
+  }
+  if (state === 'PASS' || state === 'AIR') {
+    wrs.forEach(w => {
+      w.x += w.spd;
+      if (w.cut && w.x > EZ_L + los * YARD + 60) w.y += 1.1;
+      w.y = Math.max(16, Math.min(368, w.y));
+    });
+  }
+  defs.forEach(d => {
+    const t = state === 'AIR' ? ball : (state === 'RUN' ? ball.runner : qb);
+    const a = Math.atan2(t.y - d.y, t.x - d.x);
+    d.x += Math.cos(a) * d.spd;
+    d.y += Math.sin(a) * d.spd;
+    if (state === 'PASS' && hit(d, qb)) {
+      const sackYd = (qb.x - EZ_L) / YARD;
+      if (++down > 4) banner('SACKED! TURNOVER', () => resetDrive(false));
+      else { los = Math.max(1, sackYd); banner('SACKED!', setup); }
+    }
+  });
+  if (state === 'AIR') {
+    ball.x += ball.vx; ball.y += ball.vy;
+    for (const w of wrs) {
+      if (Math.hypot(ball.x - (w.x + 8), ball.y - (w.y + 8)) < 20) {
+        ball.runner = w; state = 'RUN'; break;
+      }
+    }
+    if (state === 'AIR' && (ball.x < 0 || ball.x > 800 || ball.y < 0 || ball.y > 400)) {
+      if (++down > 4) banner('INCOMPLETE! TURNOVER', () => resetDrive(false));
+      else banner('INCOMPLETE', setup);
+    }
+  }
+  if (state === 'RUN' && ball.runner) {
+    const r = ball.runner;
+    r.x += 2.8;
+    if (keys['w'] || keys['arrowup']) r.y -= 3.2;
+    if (keys['s'] || keys['arrowdown']) r.y += 3.2;
+    r.y = Math.max(16, Math.min(368, r.y));
+    ball.x = r.x + 8; ball.y = r.y + 8;
+    if (r.x + r.w >= EZ_R) return resolveYard(80);
+    for (const d of defs) if (hit(d, r)) return resolveYard((r.x - EZ_L) / YARD);
+  }
+}
+
+function draw() {
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 2 ? '#25803e' : '#2b9348';
+    ctx.fillRect(i * 80, 0, 80, 400);
+  }
+  ctx.fillStyle = '#003049'; ctx.fillRect(0, 0, EZ_L, 400);
+  ctx.fillStyle = '#d62828'; ctx.fillRect(EZ_R, 0, 80, 400);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+  for (let x = EZ_L; x <= EZ_R; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 400); ctx.stroke();
+  }
+  [[los, '#4cc9f0'], [firstDown, '#f9c74f']].forEach(([yd, col]) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(EZ_L + yd * YARD, 0); ctx.lineTo(EZ_L + yd * YARD, 400); ctx.stroke();
+  });
+
+  const drawGuy = (p, body, helm) => {
+    ctx.fillStyle = body; ctx.fillRect(p.x, p.y, p.w, p.h);
+    ctx.fillStyle = helm; ctx.fillRect(p.x + 3, p.y + 2, p.w - 6, 6);
+  };
+  drawGuy(qb, '#0077b6', '#f9c74f');
+  wrs.forEach(w => drawGuy(w, '#0096c7', '#f9c74f'));
+  defs.forEach(d => drawGuy(d, '#d62828', '#fff'));
+
+  if (drag && state === 'PASS') {
+    const dx = start.x - cur.x, dy = start.y - cur.y;
+    const pwr = Math.min(Math.hypot(dx, dy), 180), a = Math.atan2(dy, dx);
+    ctx.fillStyle = '#fff';
+    for (let i = 1; i <= 6; i++) {
+      const dist = (pwr / 6) * i * 1.4;
+      ctx.beginPath();
+      ctx.arc(qb.x + 8 + Math.cos(a) * dist, qb.y + 8 + Math.sin(a) * dist, 4 - i * 0.4, 0, 6.28);
+      ctx.fill();
+    }
+  }
+  if (state === 'AIR' || state === 'RUN') {
+    ctx.fillStyle = '#7f4f24'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(ball.x, ball.y, 7, 4, 0, 0, 6.28); ctx.fill(); ctx.stroke();
+  }
+  if (state === 'MSG') {
+    ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(150, 150, 500, 100);
+    ctx.strokeStyle = '#f9c74f'; ctx.lineWidth = 4; ctx.strokeRect(150, 150, 500, 100);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 26px Courier New'; ctx.textAlign = 'center';
+    ctx.fillText(msg, 400, 208); ctx.textAlign = 'left';
+  }
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+setup();
+loop();
+</script>
+</body>
+</html>
